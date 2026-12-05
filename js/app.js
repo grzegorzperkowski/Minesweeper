@@ -34,6 +34,8 @@ const THEME_STORAGE_KEY = "minesweeper-theme";
 const GAME_STORAGE_KEY = "minesweeper-game-state";
 const LAST_DIFFICULTY_STORAGE_KEY = "minesweeper-last-difficulty";
 const RESULT_STORAGE_KEY = "playground.result.minesweeper.v1";
+const VIEW_RESET_PARAM = "reset-view";
+const VIEW_RESET_STORAGE_KEY = "minesweeper-reset-result";
 const GAME_STORAGE_VERSION = 1;
 const TOUCH_HOLD_MS = 500;
 const TOUCH_HOLD_TOLERANCE = 10;
@@ -199,8 +201,10 @@ function saveGame() {
         errorUndoUsed: game.errorUndoUsed === true,
       },
     }));
+    return true;
   } catch {
     // The game remains usable when storage is unavailable or full.
+    return false;
   }
 }
 
@@ -316,11 +320,60 @@ function clearLossFeedback() {
   finishLossFeedback = null;
 }
 
+function showGameResult() {
+  showResult(elements.resultDialog, elements, game, { canContinue: canUndoTriggeredMine(game) });
+}
+
+function resetZoomAfterMine(saved) {
+  const viewport = window.visualViewport;
+  if (!viewport || Math.abs(viewport.scale - 1) < 0.01) {
+    showGameResult();
+    return;
+  }
+
+  const meta = document.querySelector('meta[name="viewport"]');
+  const original = meta.content;
+  const lostGame = game;
+  meta.content = `${original}, minimum-scale=1, maximum-scale=1`;
+  window.setTimeout(() => {
+    meta.content = original;
+    if (game !== lostGame || game.state !== "lost") return;
+    if (Math.abs(viewport.scale - 1) >= 0.01 && saved) {
+      // Safari can ignore viewport limits. A fresh document starts at the initial scale.
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set(VIEW_RESET_PARAM, "1");
+        window.sessionStorage.setItem(VIEW_RESET_STORAGE_KEY, JSON.stringify({ reversibleLossRecord }));
+        window.location.replace(url.href);
+        return;
+      } catch { /* Keep the result available if reloading is blocked. */ }
+    }
+    window.scrollTo({ left: 0, top: 0, behavior: "instant" });
+    showGameResult();
+  }, 250);
+}
+
+function restoreZoomResetResult() {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has(VIEW_RESET_PARAM)) return;
+  url.searchParams.delete(VIEW_RESET_PARAM);
+  window.history.replaceState(window.history.state, "", url.href);
+
+  try {
+    const reset = JSON.parse(window.sessionStorage.getItem(VIEW_RESET_STORAGE_KEY));
+    window.sessionStorage.removeItem(VIEW_RESET_STORAGE_KEY);
+    if (!reset || game.state !== "lost") return;
+    reversibleLossRecord = reset.reversibleLossRecord;
+    window.scrollTo({ left: 0, top: 0, behavior: "instant" });
+    showGameResult();
+  } catch { /* The saved board remains visible if session storage is unavailable. */ }
+}
+
 function completeGame(action) {
   updateTimer();
   stopTimer();
   render(action);
-  saveGame();
+  const saved = saveGame();
   reversibleLossRecord = action === "lost" && canUndoTriggeredMine(game) ? readResultRecord() : undefined;
   try {
     const previous = JSON.parse(window.localStorage.getItem(RESULT_STORAGE_KEY));
@@ -347,10 +400,10 @@ function completeGame(action) {
       clearLossFeedback();
     };
     elements.board.addEventListener("animationend", finishLossFeedback);
+    resetZoomAfterMine(saved);
+  } else {
+    showGameResult();
   }
-  showResult(elements.resultDialog, elements, game, {
-    canContinue: action === "lost" && canUndoTriggeredMine(game),
-  });
 }
 
 function continueAfterLoss() {
@@ -396,39 +449,53 @@ function setMode(mode) {
   saveGame();
 }
 
-function endTouchHold(event) {
-  if (event.pointerId !== touchHold?.pointerId) return;
+function cancelTouchHold() {
+  if (!touchHold) return;
   window.clearTimeout(touchHold.timer);
-  touchHold = null;
+  touchHold.canceled = true;
 }
 
-document.addEventListener("pointerdown", (event) => {
-  if (event.pointerType !== "touch") return;
-  window.clearTimeout(touchHold?.timer);
-  if (!event.isPrimary) return;
+function flagTouchHold(hold) {
+  if (hold.canceled || hold.flagged || document.hidden || !elements.board.contains(hold.cell)) return;
+  hold.flagged = true;
+  actOnCell(Number(hold.cell.dataset.row), Number(hold.cell.dataset.column), "flag");
+}
 
+document.addEventListener("touchstart", (event) => {
+  cancelTouchHold();
+  if (event.touches.length !== 1) return;
   touchHold = null;
   const cell = event.target.closest?.("#board .cell.is-covered:not(:disabled)");
   if (!cell) return;
 
-  const { pointerId, clientX, clientY } = event;
-  const timer = window.setTimeout(() => {
-    if (document.hidden || !elements.board.contains(cell)) return;
-    // The board rerenders on a flag change. Keep the release from activating a cell.
-    elements.board.setPointerCapture(pointerId);
-    cell.addEventListener("touchend", (endEvent) => endEvent.preventDefault(), { once: true, passive: false });
-    actOnCell(Number(cell.dataset.row), Number(cell.dataset.column), "flag");
-  }, TOUCH_HOLD_MS);
-  touchHold = { pointerId, clientX, clientY, timer };
+  const hold = { cell, start: event.changedTouches[0], startedAt: event.timeStamp, canceled: false, flagged: false };
+  touchHold = hold;
+  hold.timer = window.setTimeout(() => flagTouchHold(hold), TOUCH_HOLD_MS);
+
+  // Touch events keep their original target even when a flag rerenders the board.
+  const releaseListeners = new AbortController();
+  function finishHold(release) {
+    if (!Array.from(release.changedTouches).some(touch => touch.identifier === hold.start.identifier)) return;
+    window.clearTimeout(hold.timer);
+    if (release.type === "touchend") {
+      if (release.timeStamp - hold.startedAt >= TOUCH_HOLD_MS) flagTouchHold(hold);
+      if (hold.flagged) release.preventDefault();
+    }
+    if (touchHold === hold) touchHold = null;
+    releaseListeners.abort();
+  }
+  cell.addEventListener("touchend", finishHold, { passive: false, signal: releaseListeners.signal });
+  cell.addEventListener("touchcancel", finishHold, { signal: releaseListeners.signal });
 }, { passive: true });
 
-document.addEventListener("pointermove", (event) => {
-  if (event.pointerId !== touchHold?.pointerId) return;
-  const distance = Math.hypot(event.clientX - touchHold.clientX, event.clientY - touchHold.clientY);
-  if (distance > TOUCH_HOLD_TOLERANCE) window.clearTimeout(touchHold.timer);
+document.addEventListener("touchmove", (event) => {
+  if (!touchHold || touchHold.canceled || touchHold.flagged) return;
+  const { start } = touchHold;
+  const touch = Array.from(event.changedTouches).find(item => item.identifier === start.identifier);
+  if (touch && Math.hypot(touch.clientX - start.clientX, touch.clientY - start.clientY) > TOUCH_HOLD_TOLERANCE) {
+    cancelTouchHold();
+  }
 }, { passive: true });
-document.addEventListener("pointerup", endTouchHold);
-document.addEventListener("pointercancel", endTouchHold);
 
 elements.board.addEventListener("click", (event) => {
   const cellButton = event.target.closest(".cell");
@@ -509,4 +576,5 @@ if (restoredGame) {
 } else {
   startNewGame(savedDifficulty(), "ready", { focus: false });
 }
+restoreZoomResetResult();
 })();
