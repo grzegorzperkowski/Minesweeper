@@ -238,6 +238,7 @@ function startTimer() {
 function render(action) {
   elements.gameCard.style.setProperty("--columns", game.difficulty.columns);
   renderBoard(elements.board, game);
+  updateBoardZoom();
   renderGameInfo(elements, game);
   renderMode(elements, inputMode);
   renderStatus(elements.statusLine, game, action);
@@ -500,14 +501,15 @@ document.addEventListener("touchmove", (event) => {
 }, { passive: true });
 
 function updateBoardZoom() {
-  elements.boardScroll.classList.toggle("is-zoomed", window.visualViewport?.scale > BOARD_PAN_ZOOM_THRESHOLD);
+  const board = elements.boardScroll;
+  const zoomed = window.visualViewport?.scale > BOARD_PAN_ZOOM_THRESHOLD;
+  board.classList.toggle("is-zoomed-without-overflow", zoomed && board.scrollWidth <= board.clientWidth);
 }
 
 window.visualViewport?.addEventListener("resize", updateBoardZoom);
-updateBoardZoom();
 
 elements.boardScroll.addEventListener("touchstart", (event) => {
-  boardPan?.abort();
+  boardPan = null;
   const board = elements.boardScroll;
   const scale = window.visualViewport?.scale || 1;
   const fingers = event.touches.length;
@@ -519,47 +521,49 @@ elements.boardScroll.addEventListener("touchstart", (event) => {
   if (!board.contains(first.target) || !board.contains(second.target)) return;
 
   const left = Math.min(maxLeft, Math.max(0, board.scrollLeft));
-  boardPan = new AbortController();
-  const gesture = boardPan;
-  let scrolling = false;
-  board.addEventListener("touchmove", (move) => {
-    if (move.touches.length !== fingers || !move.cancelable) {
-      gesture.abort();
+  boardPan = { first, second, fingers, scale, left, maxLeft, scrolling: false };
+}, { passive: true });
+
+// Register before touchstart so the browser waits for the first move's decision.
+elements.boardScroll.addEventListener("touchmove", (move) => {
+  if (!boardPan) return;
+  const { first, second, fingers, scale, left, maxLeft } = boardPan;
+  if (move.touches.length !== fingers || !move.cancelable) {
+    boardPan = null;
+    return;
+  }
+  const firstIndex = move.touches[0].identifier === first.identifier ? 0 : 1;
+  const a = move.touches[firstIndex];
+  const b = move.touches[1 - firstIndex] ?? a;
+  const ax = a.screenX - first.screenX;
+  const ay = a.screenY - first.screenY;
+  const bx = b.screenX - second.screenX;
+  const by = b.screenY - second.screenY;
+  const x = (ax + bx) / 2;
+  const y = (ay + by) / 2;
+
+  if (!boardPan.scrolling) {
+    // Let the browser handle pinching and vertical movement from the start.
+    if (Math.hypot(ax - bx, ay - by) > Math.max(12, Math.abs(x)) || Math.abs(y) > Math.max(6, Math.abs(x))) {
+      boardPan = null;
       return;
     }
-    const firstIndex = move.touches[0].identifier === first.identifier ? 0 : 1;
-    const a = move.touches[firstIndex];
-    const b = move.touches[1 - firstIndex] ?? a;
-    const ax = a.screenX - first.screenX;
-    const ay = a.screenY - first.screenY;
-    const bx = b.screenX - second.screenX;
-    const by = b.screenY - second.screenY;
-    const x = (ax + bx) / 2;
-    const y = (ay + by) / 2;
+    if (Math.abs(x) < 4 || ax * bx <= 0) return;
+    cancelTouchHold();
+    boardPan.scrolling = true;
+  }
 
-    if (!scrolling) {
-      // Let the browser handle pinching and vertical movement from the start.
-      if (Math.hypot(ax - bx, ay - by) > Math.max(12, Math.abs(x)) || Math.abs(y) > Math.max(6, Math.abs(x))) {
-        gesture.abort();
-        return;
-      }
-      if (Math.abs(x) < 4 || ax * bx <= 0) return;
-      // A new drag past an edge can still pan the zoomed page.
-      if (fingers === 1 && (x > 0 ? left <= 0 : left >= maxLeft)) {
-        gesture.abort();
-        return;
-      }
-      cancelTouchHold();
-      scrolling = true;
-    }
+  move.preventDefault();
+  elements.boardScroll.scrollLeft = Math.min(maxLeft, Math.max(0, left - x / scale));
+}, { passive: false });
 
-    move.preventDefault();
-    board.scrollLeft = Math.min(maxLeft, Math.max(0, left - x / scale));
-  }, { passive: false, signal: gesture.signal });
-  const endPan = () => gesture.abort();
-  board.addEventListener("touchend", endPan, { passive: true, signal: gesture.signal });
-  board.addEventListener("touchcancel", endPan, { passive: true, signal: gesture.signal });
-}, { passive: true });
+function endBoardPan(event) {
+  if (boardPan?.scrolling && event.type === "touchend") event.preventDefault();
+  boardPan = null;
+}
+
+elements.boardScroll.addEventListener("touchend", endBoardPan, { passive: false });
+elements.boardScroll.addEventListener("touchcancel", endBoardPan, { passive: true });
 
 elements.board.addEventListener("click", (event) => {
   const cellButton = event.target.closest(".cell");
