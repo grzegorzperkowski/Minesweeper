@@ -49,6 +49,7 @@ function cellPresentation(cell) {
 function renderBoard(boardElement, game) {
   const fragment = document.createDocumentFragment();
   const gameIsOver = game.state === "won" || game.state === "lost";
+  const focusedCell = document.activeElement?.closest(".cell");
   boardElement.style.setProperty("--columns", game.difficulty.columns);
   boardElement.style.setProperty("--rows", game.difficulty.rows);
   boardElement.classList.toggle("is-lost", game.state === "lost");
@@ -66,7 +67,11 @@ function renderBoard(boardElement, game) {
     fragment.append(button);
   }));
 
+  const replacement = !gameIsOver && boardElement.contains(focusedCell)
+    ? fragment.querySelector(`[data-row="${focusedCell.dataset.row}"][data-column="${focusedCell.dataset.column}"]`)
+    : null;
   boardElement.replaceChildren(fragment);
+  replacement?.focus({ preventScroll: true });
   boardElement.setAttribute("aria-label", `${game.difficulty.label} Minesweeper board, ${game.difficulty.columns} columns by ${game.difficulty.rows} rows`);
 }
 

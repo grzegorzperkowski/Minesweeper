@@ -334,6 +334,8 @@ select { min-height: 42px; padding: 8px 34px 8px 10px; border-color: var(--contr
   overflow: auto;
   overscroll-behavior-x: none;
   padding: 8px;
+  padding-left: calc(8px + var(--zoom-padding-left, 0px));
+  padding-right: calc(8px + var(--zoom-padding-right, 0px));
   border: 1px solid var(--board-frame-border);
   border-radius: 10px;
   background: var(--board-frame);

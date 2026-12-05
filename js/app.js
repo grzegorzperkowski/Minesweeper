@@ -35,12 +35,12 @@ const GAME_STORAGE_KEY = "minesweeper-game-state";
 const LAST_DIFFICULTY_STORAGE_KEY = "minesweeper-last-difficulty";
 const RESULT_STORAGE_KEY = "playground.result.minesweeper.v1";
 const VIEW_RESET_PARAM = "reset-view";
-const VIEW_RESET_STORAGE_KEY = "minesweeper-reset-result";
 const GAME_STORAGE_VERSION = 1;
 const TOUCH_HOLD_MS = 500;
 const TOUCH_HOLD_TOLERANCE = 10;
 const BOARD_PAN_ZOOM_THRESHOLD = 1.01;
 const systemThemeQuery = window.matchMedia("(prefers-color-scheme: dark)");
+const coarsePointerQuery = window.matchMedia("(pointer: coarse)");
 
 function isDifficultyKey(value) {
   return typeof value === "string" && Object.hasOwn(DIFFICULTIES, value);
@@ -81,10 +81,12 @@ let inputMode = "reveal";
 let timerId = null;
 let timerStartedAt = 0;
 let pendingConfirm = null;
-let reversibleLossRecord;
+let reversibleLoss;
 let finishLossFeedback = null;
 let touchHold = null;
 let boardPan = null;
+let zoomPaddingLeft = 0;
+let zoomPaddingRight = 0;
 
 function savedDifficulty() {
   try {
@@ -172,9 +174,13 @@ function savedGame() {
       restoredGame.timer = Math.min(999, restoredGame.timer + elapsedSinceSave);
     }
 
+    const loss = snapshot.reversibleLoss;
+    const canRestoreResults = canUndoTriggeredMine(restoredGame) && Number.isSafeInteger(loss?.completedAt)
+      && (loss.previous === null || typeof loss.previous === "string");
     return {
       game: restoredGame,
       inputMode: snapshot.inputMode === "flag" ? "flag" : "reveal",
+      reversibleLoss: canRestoreResults ? loss : undefined,
     };
   } catch {
     return null;
@@ -194,6 +200,7 @@ function saveGame() {
       version: GAME_STORAGE_VERSION,
       savedAt: Date.now(),
       inputMode,
+      reversibleLoss,
       game: {
         difficultyKey: game.difficultyKey,
         cells: game.cells,
@@ -247,6 +254,7 @@ function render(action) {
 function startNewGame(difficultyKey, action = "ready", { focus = true } = {}) {
   stopTimer();
   pendingConfirm = null;
+  reversibleLoss = undefined;
   game = createGame(difficultyKey);
   elements.difficultySelect.value = difficultyKey;
   if (elements.resultDialog.open) elements.resultDialog.close();
@@ -298,19 +306,13 @@ function settleConfirm(accepted) {
   elements.statusLine.textContent = "New game cancelled. Current progress kept.";
 }
 
-function readResultRecord() {
+function restoreResultRecord(loss) {
+  if (!loss) return;
   try {
-    return window.localStorage.getItem(RESULT_STORAGE_KEY);
-  } catch {
-    return undefined;
-  }
-}
-
-function restoreResultRecord(record) {
-  if (record === undefined) return;
-  try {
-    if (record === null) window.localStorage.removeItem(RESULT_STORAGE_KEY);
-    else window.localStorage.setItem(RESULT_STORAGE_KEY, record);
+    const last = JSON.parse(window.localStorage.getItem(RESULT_STORAGE_KEY))?.stats?.last;
+    if (last?.result !== "lost" || last.completedAt !== loss.completedAt) return;
+    if (loss.previous === null) window.localStorage.removeItem(RESULT_STORAGE_KEY);
+    else window.localStorage.setItem(RESULT_STORAGE_KEY, loss.previous);
   } catch {
     // A continued game keeps the recorded loss when storage cannot be updated.
   }
@@ -346,7 +348,6 @@ function resetZoomAfterMine(saved) {
       try {
         const url = new URL(window.location.href);
         url.searchParams.set(VIEW_RESET_PARAM, "1");
-        window.sessionStorage.setItem(VIEW_RESET_STORAGE_KEY, JSON.stringify({ reversibleLossRecord }));
         window.location.replace(url.href);
         return;
       } catch { /* Keep the result available if reloading is blocked. */ }
@@ -356,30 +357,22 @@ function resetZoomAfterMine(saved) {
   }, 250);
 }
 
-function restoreZoomResetResult() {
+function restoreZoomReset() {
   const url = new URL(window.location.href);
-  if (!url.searchParams.has(VIEW_RESET_PARAM)) return;
+  if (!url.searchParams.has(VIEW_RESET_PARAM)) return false;
   url.searchParams.delete(VIEW_RESET_PARAM);
   window.history.replaceState(window.history.state, "", url.href);
-
-  try {
-    const reset = JSON.parse(window.sessionStorage.getItem(VIEW_RESET_STORAGE_KEY));
-    window.sessionStorage.removeItem(VIEW_RESET_STORAGE_KEY);
-    if (!reset || game.state !== "lost") return;
-    reversibleLossRecord = reset.reversibleLossRecord;
-    window.scrollTo({ left: 0, top: 0, behavior: "instant" });
-    showGameResult();
-  } catch { /* The saved board remains visible if session storage is unavailable. */ }
+  window.scrollTo({ left: 0, top: 0, behavior: "instant" });
+  return true;
 }
 
 function completeGame(action) {
   updateTimer();
   stopTimer();
   render(action);
-  const saved = saveGame();
-  reversibleLossRecord = action === "lost" && canUndoTriggeredMine(game) ? readResultRecord() : undefined;
   try {
-    const previous = JSON.parse(window.localStorage.getItem(RESULT_STORAGE_KEY));
+    const previousRecord = window.localStorage.getItem(RESULT_STORAGE_KEY);
+    const previous = JSON.parse(previousRecord);
     const stats = previous?.version === 1 && previous.app === "minesweeper" && previous.stats && typeof previous.stats === "object" ? previous.stats : {};
     const wins = (Number.isSafeInteger(stats.wins) ? stats.wins : 0) + Number(action === "won");
     const losses = (Number.isSafeInteger(stats.losses) ? stats.losses : 0) + Number(action === "lost");
@@ -387,12 +380,15 @@ function completeGame(action) {
     if (action === "won") fastestWins[game.difficultyKey] = Math.min(Number(fastestWins[game.difficultyKey]) || Infinity, game.timer);
     const fastest = Object.entries(fastestWins).sort((a, b) => a[1] - b[1])[0];
     const difficultyName = key => key ? key[0].toUpperCase() + key.slice(1) : "";
+    const completedAt = Date.now();
     window.localStorage.setItem(RESULT_STORAGE_KEY, JSON.stringify({
-      version: 1, app: "minesweeper", updatedAt: Date.now(),
+      version: 1, app: "minesweeper", updatedAt: completedAt,
       summary: { primary: `${wins} win${wins === 1 ? "" : "s"}`, secondary: fastest ? `${difficultyName(fastest[0])} best: ${fastest[1]}s` : `${losses} loss${losses === 1 ? "" : "es"}` },
-      stats: { wins, losses, fastestWins, last: { result: action, difficulty: game.difficultyKey, seconds: game.timer, completedAt: Date.now() } }
+      stats: { wins, losses, fastestWins, last: { result: action, difficulty: game.difficultyKey, seconds: game.timer, completedAt } }
     }));
+    if (canUndoTriggeredMine(game)) reversibleLoss = { previous: previousRecord, completedAt };
   } catch { /* Results are optional when storage is unavailable. */ }
+  const saved = saveGame();
   if (action === "lost") {
     clearLossFeedback();
     // Force a new animation even if an earlier loss class has not painted yet.
@@ -415,8 +411,8 @@ function continueAfterLoss() {
   const column = exploded?.dataset.column;
   if (!undoTriggeredMine(game)) return;
 
-  restoreResultRecord(reversibleLossRecord);
-  reversibleLossRecord = undefined;
+  restoreResultRecord(reversibleLoss);
+  reversibleLoss = undefined;
   clearLossFeedback();
   if (elements.resultDialog.open) elements.resultDialog.close();
   render("continued");
@@ -502,33 +498,54 @@ document.addEventListener("touchmove", (event) => {
 
 function updateBoardZoom() {
   const board = elements.boardScroll;
-  const zoomed = window.visualViewport?.scale > BOARD_PAN_ZOOM_THRESHOLD;
-  const wide = zoomed && board.scrollWidth > board.clientWidth;
+  const viewport = window.visualViewport;
+  const zoomed = viewport?.scale > BOARD_PAN_ZOOM_THRESHOLD;
+  const width = board.clientWidth;
+  const wide = zoomed && board.scrollWidth - zoomPaddingLeft - zoomPaddingRight > width;
   board.classList.toggle("is-zoomed-with-overflow", wide);
   board.classList.toggle("is-zoomed-without-overflow", zoomed && !wide);
+
+  let left = 0;
+  let right = 0;
+  if (wide && coarsePointerQuery.matches) {
+    // Extend the scroll range by the part of the board frame outside the visible viewport.
+    const start = board.getBoundingClientRect().left - document.documentElement.getBoundingClientRect().left + board.clientLeft;
+    left = Math.round(Math.min(width, Math.max(0, viewport.pageLeft - start)));
+    right = Math.round(Math.min(width, Math.max(0, start + width - viewport.pageLeft - viewport.width)));
+  }
+  if (left === zoomPaddingLeft && right === zoomPaddingRight) return;
+  const contentLeft = board.scrollLeft - zoomPaddingLeft;
+  board.style.setProperty("--zoom-padding-left", `${left}px`);
+  board.style.setProperty("--zoom-padding-right", `${right}px`);
+  board.scrollLeft = contentLeft + left;
+  zoomPaddingLeft = left;
+  zoomPaddingRight = right;
 }
 
 window.visualViewport?.addEventListener("resize", updateBoardZoom);
+window.visualViewport?.addEventListener("scroll", updateBoardZoom);
 
-elements.boardScroll.addEventListener("touchstart", (event) => {
+function startBoardPan(touches, scrolling = false) {
   boardPan = null;
   const board = elements.boardScroll;
-  const scale = window.visualViewport?.scale || 1;
-  const fingers = event.touches.length;
+  const viewport = window.visualViewport;
+  const scale = viewport?.scale || 1;
+  const fingers = touches.length;
   if (fingers !== 2 && !(fingers === 1 && scale > BOARD_PAN_ZOOM_THRESHOLD)) return;
   const maxLeft = board.scrollWidth - board.clientWidth;
   if (maxLeft <= 0) return;
-  const first = event.touches[0];
-  const second = event.touches[1] ?? first;
+  const first = touches[0];
+  const second = touches[1] ?? first;
   if (!board.contains(first.target) || !board.contains(second.target)) return;
 
   const left = Math.min(maxLeft, Math.max(0, board.scrollLeft));
-  const viewport = window.visualViewport;
-  const viewportStart = fingers === 2 && scale > BOARD_PAN_ZOOM_THRESHOLD && getComputedStyle(board).overflowX === "hidden"
+  const viewportStart = (fingers === 2 || scrolling) && scale > BOARD_PAN_ZOOM_THRESHOLD && getComputedStyle(board).overflowX === "hidden"
     ? { x: viewport.pageLeft, y: viewport.pageTop }
     : null;
-  boardPan = { first, second, fingers, scale, left, maxLeft, viewportStart, scrolling: false };
-}, { passive: true });
+  boardPan = { first, second, fingers, scale, left, maxLeft, viewportStart, scrolling };
+}
+
+elements.boardScroll.addEventListener("touchstart", (event) => startBoardPan(event.touches), { passive: true });
 
 // Register before touchstart so the browser waits for the first move's decision.
 elements.boardScroll.addEventListener("touchmove", (move) => {
@@ -567,7 +584,7 @@ elements.boardScroll.addEventListener("touchmove", (move) => {
       boardPan = null;
       return;
     }
-    if (horizontalDistance < 4 || horizontalProduct <= 0) return;
+    if (horizontalDistance < (fingers === 2 ? 12 : 4) || horizontalProduct <= 0) return;
     cancelTouchHold();
     boardPan.scrolling = true;
   }
@@ -582,7 +599,13 @@ elements.boardScroll.addEventListener("touchmove", (move) => {
 }, { passive: false });
 
 function endBoardPan(event) {
-  if (boardPan?.scrolling && event.type === "touchend") event.preventDefault();
+  if (boardPan?.scrolling && event.type === "touchend") {
+    event.preventDefault();
+    if (boardPan.fingers === 2 && event.touches.length === 1) {
+      startBoardPan(event.touches, true);
+      return;
+    }
+  }
   boardPan = null;
 }
 
@@ -662,11 +685,13 @@ const restoredGame = savedGame();
 if (restoredGame) {
   game = restoredGame.game;
   inputMode = restoredGame.inputMode;
+  reversibleLoss = restoredGame.reversibleLoss;
   elements.difficultySelect.value = game.difficultyKey;
   if (game.state === "playing") startTimer();
   render("restored");
 } else {
   startNewGame(savedDifficulty(), "ready", { focus: false });
 }
-restoreZoomResetResult();
+const resetView = restoreZoomReset();
+if (canUndoTriggeredMine(game) || (resetView && game.state === "lost")) showGameResult();
 })();
