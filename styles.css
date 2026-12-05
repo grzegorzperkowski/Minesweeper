@@ -1,4 +1,5 @@
 :root {
+  touch-action: manipulation;
   --page: #111a26;
   --surface: #f2f4f7;
   --surface-raised: #ffffff;
@@ -324,6 +325,9 @@ select { min-height: 42px; padding: 8px 34px 8px 10px; border-color: var(--contr
   max-width: 100%;
   margin-inline: auto;
   overflow: auto;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
   padding: 8px;
   border: 1px solid var(--board-frame-border);
   border-radius: 10px;
