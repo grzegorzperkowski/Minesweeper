@@ -39,6 +39,7 @@ const VIEW_RESET_STORAGE_KEY = "minesweeper-reset-result";
 const GAME_STORAGE_VERSION = 1;
 const TOUCH_HOLD_MS = 500;
 const TOUCH_HOLD_TOLERANCE = 10;
+const BOARD_PAN_ZOOM_THRESHOLD = 1.01;
 const systemThemeQuery = window.matchMedia("(prefers-color-scheme: dark)");
 
 function isDifficultyKey(value) {
@@ -493,35 +494,46 @@ document.addEventListener("touchmove", (event) => {
   if (!touchHold || touchHold.canceled || touchHold.flagged) return;
   const { start } = touchHold;
   const touch = Array.from(event.changedTouches).find(item => item.identifier === start.identifier);
-  if (touch && Math.hypot(touch.clientX - start.clientX, touch.clientY - start.clientY) > TOUCH_HOLD_TOLERANCE) {
+  if (touch && Math.hypot(touch.screenX - start.screenX, touch.screenY - start.screenY) > TOUCH_HOLD_TOLERANCE) {
     cancelTouchHold();
   }
 }, { passive: true });
 
+function updateBoardZoom() {
+  elements.boardScroll.classList.toggle("is-zoomed", window.visualViewport?.scale > BOARD_PAN_ZOOM_THRESHOLD);
+}
+
+window.visualViewport?.addEventListener("resize", updateBoardZoom);
+updateBoardZoom();
+
 elements.boardScroll.addEventListener("touchstart", (event) => {
   boardPan?.abort();
   const board = elements.boardScroll;
-  if (event.touches.length !== 2 || board.scrollWidth <= board.clientWidth) return;
+  const scale = window.visualViewport?.scale || 1;
+  const fingers = event.touches.length;
+  if (fingers !== 2 && !(fingers === 1 && scale > BOARD_PAN_ZOOM_THRESHOLD)) return;
+  const maxLeft = board.scrollWidth - board.clientWidth;
+  if (maxLeft <= 0) return;
   const first = event.touches[0];
-  const second = event.touches[1];
+  const second = event.touches[1] ?? first;
   if (!board.contains(first.target) || !board.contains(second.target)) return;
 
+  const left = Math.min(maxLeft, Math.max(0, board.scrollLeft));
   boardPan = new AbortController();
   const gesture = boardPan;
-  const left = board.scrollLeft;
   let scrolling = false;
   board.addEventListener("touchmove", (move) => {
-    if (move.touches.length !== 2 || !move.cancelable) {
+    if (move.touches.length !== fingers || !move.cancelable) {
       gesture.abort();
       return;
     }
     const firstIndex = move.touches[0].identifier === first.identifier ? 0 : 1;
     const a = move.touches[firstIndex];
-    const b = move.touches[1 - firstIndex];
-    const ax = a.clientX - first.clientX;
-    const ay = a.clientY - first.clientY;
-    const bx = b.clientX - second.clientX;
-    const by = b.clientY - second.clientY;
+    const b = move.touches[1 - firstIndex] ?? a;
+    const ax = a.screenX - first.screenX;
+    const ay = a.screenY - first.screenY;
+    const bx = b.screenX - second.screenX;
+    const by = b.screenY - second.screenY;
     const x = (ax + bx) / 2;
     const y = (ay + by) / 2;
 
@@ -532,11 +544,17 @@ elements.boardScroll.addEventListener("touchstart", (event) => {
         return;
       }
       if (Math.abs(x) < 4 || ax * bx <= 0) return;
+      // A new drag past an edge can still pan the zoomed page.
+      if (fingers === 1 && (x > 0 ? left <= 0 : left >= maxLeft)) {
+        gesture.abort();
+        return;
+      }
+      cancelTouchHold();
       scrolling = true;
     }
 
     move.preventDefault();
-    board.scrollLeft = left - x;
+    board.scrollLeft = Math.min(maxLeft, Math.max(0, left - x / scale));
   }, { passive: false, signal: gesture.signal });
   const endPan = () => gesture.abort();
   board.addEventListener("touchend", endPan, { passive: true, signal: gesture.signal });

@@ -339,6 +339,7 @@ select { min-height: 42px; padding: 8px 34px 8px 10px; border-color: var(--contr
   background: var(--board-frame);
   box-shadow: inset 1px 1px 3px rgba(0, 0, 0, .34);
 }
+.board-scroll.is-zoomed { overscroll-behavior-x: auto; }
 .board {
   display: grid;
   width: max-content;
