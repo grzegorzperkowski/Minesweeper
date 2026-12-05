@@ -523,16 +523,29 @@ elements.boardScroll.addEventListener("touchstart", (event) => {
   if (!board.contains(first.target) || !board.contains(second.target)) return;
 
   const left = Math.min(maxLeft, Math.max(0, board.scrollLeft));
-  boardPan = { first, second, fingers, scale, left, maxLeft, scrolling: false };
+  const viewport = window.visualViewport;
+  const viewportStart = fingers === 2 && scale > BOARD_PAN_ZOOM_THRESHOLD && getComputedStyle(board).overflowX === "hidden"
+    ? { x: viewport.pageLeft, y: viewport.pageTop }
+    : null;
+  boardPan = { first, second, fingers, scale, left, maxLeft, viewportStart, scrolling: false };
 }, { passive: true });
 
 // Register before touchstart so the browser waits for the first move's decision.
 elements.boardScroll.addEventListener("touchmove", (move) => {
   if (!boardPan) return;
-  const { first, second, fingers, scale, left, maxLeft } = boardPan;
-  if (move.touches.length !== fingers || !move.cancelable) {
+  const { first, second, fingers, scale, left, maxLeft, viewportStart } = boardPan;
+  if (move.touches.length !== fingers) {
     boardPan = null;
     return;
+  }
+  if (!move.cancelable) {
+    const viewport = window.visualViewport;
+    // The browser can claim the first finger's motion before the second catches up.
+    if (!viewportStart || Math.abs(viewport.scale - scale) >= 0.01
+      || Math.abs(viewport.pageLeft - viewportStart.x) >= 1 || Math.abs(viewport.pageTop - viewportStart.y) >= 1) {
+      boardPan = null;
+      return;
+    }
   }
   const firstIndex = move.touches[0].identifier === first.identifier ? 0 : 1;
   const a = move.touches[firstIndex];
@@ -547,19 +560,25 @@ elements.boardScroll.addEventListener("touchmove", (move) => {
   if (!boardPan.scrolling) {
     const horizontalDistance = Math.abs(x) * scale;
     const verticalDistance = Math.abs(y) * scale;
+    const horizontalProduct = ax * bx;
     // Let the browser handle pinching and vertical movement from the start.
-    if (Math.hypot(ax - bx, ay - by) * scale > Math.max(12, horizontalDistance) || verticalDistance > Math.max(6, horizontalDistance)) {
+    if (verticalDistance > Math.max(6, horizontalDistance)
+      || (horizontalProduct !== 0 && Math.hypot(ax - bx, ay - by) * scale > Math.max(12, horizontalDistance))) {
       boardPan = null;
       return;
     }
-    if (horizontalDistance < 4 || ax * bx <= 0) return;
+    if (horizontalDistance < 4 || horizontalProduct <= 0) return;
     cancelTouchHold();
     boardPan.scrolling = true;
   }
 
-  move.preventDefault();
+  if (move.cancelable) move.preventDefault();
   // Both the client coordinates and scrollLeft use layout CSS pixels.
-  elements.boardScroll.scrollLeft = Math.min(maxLeft, Math.max(0, left - x));
+  const requestedLeft = left - x;
+  const nextLeft = Math.min(maxLeft, Math.max(0, requestedLeft));
+  // Discard travel beyond an edge so reversing direction moves the board immediately.
+  if (nextLeft !== requestedLeft) boardPan.left = nextLeft + x;
+  elements.boardScroll.scrollLeft = nextLeft;
 }, { passive: false });
 
 function endBoardPan(event) {
