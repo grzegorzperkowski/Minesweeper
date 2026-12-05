@@ -35,6 +35,8 @@ const GAME_STORAGE_KEY = "minesweeper-game-state";
 const LAST_DIFFICULTY_STORAGE_KEY = "minesweeper-last-difficulty";
 const RESULT_STORAGE_KEY = "playground.result.minesweeper.v1";
 const GAME_STORAGE_VERSION = 1;
+const TOUCH_HOLD_MS = 500;
+const TOUCH_HOLD_TOLERANCE = 10;
 const systemThemeQuery = window.matchMedia("(prefers-color-scheme: dark)");
 
 function isDifficultyKey(value) {
@@ -78,6 +80,7 @@ let timerStartedAt = 0;
 let pendingConfirm = null;
 let reversibleLossRecord;
 let finishLossFeedback = null;
+let touchHold = null;
 
 function savedDifficulty() {
   try {
@@ -393,6 +396,40 @@ function setMode(mode) {
   saveGame();
 }
 
+function endTouchHold(event) {
+  if (event.pointerId !== touchHold?.pointerId) return;
+  window.clearTimeout(touchHold.timer);
+  touchHold = null;
+}
+
+document.addEventListener("pointerdown", (event) => {
+  if (event.pointerType !== "touch") return;
+  window.clearTimeout(touchHold?.timer);
+  if (!event.isPrimary) return;
+
+  touchHold = null;
+  const cell = event.target.closest?.("#board .cell.is-covered:not(:disabled)");
+  if (!cell) return;
+
+  const { pointerId, clientX, clientY } = event;
+  const timer = window.setTimeout(() => {
+    if (document.hidden || !elements.board.contains(cell)) return;
+    // The board rerenders on a flag change. Keep the release from activating a cell.
+    elements.board.setPointerCapture(pointerId);
+    cell.addEventListener("touchend", (endEvent) => endEvent.preventDefault(), { once: true, passive: false });
+    actOnCell(Number(cell.dataset.row), Number(cell.dataset.column), "flag");
+  }, TOUCH_HOLD_MS);
+  touchHold = { pointerId, clientX, clientY, timer };
+}, { passive: true });
+
+document.addEventListener("pointermove", (event) => {
+  if (event.pointerId !== touchHold?.pointerId) return;
+  const distance = Math.hypot(event.clientX - touchHold.clientX, event.clientY - touchHold.clientY);
+  if (distance > TOUCH_HOLD_TOLERANCE) window.clearTimeout(touchHold.timer);
+}, { passive: true });
+document.addEventListener("pointerup", endTouchHold);
+document.addEventListener("pointercancel", endTouchHold);
+
 elements.board.addEventListener("click", (event) => {
   const cellButton = event.target.closest(".cell");
   if (!cellButton || !elements.board.contains(cellButton)) return;
@@ -403,6 +440,7 @@ elements.board.addEventListener("contextmenu", (event) => {
   const cellButton = event.target.closest(".cell");
   if (!cellButton || !elements.board.contains(cellButton)) return;
   event.preventDefault();
+  if (touchHold || event.pointerType === "touch" || event.sourceCapabilities?.firesTouchEvents) return;
   actOnCell(Number(cellButton.dataset.row), Number(cellButton.dataset.column), "flag");
 });
 

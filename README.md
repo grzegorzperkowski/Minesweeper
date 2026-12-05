@@ -2,4 +2,4 @@
 
 The primary device is iPhone 15 Pro. Verify touch controls in Safari and in the installed Playground PWA on this phone.
 
-Double-tapping the board should keep the page at the same zoom level. Swiping should scroll a wide board, and pinching should still zoom the page. Holding or dragging across cells should leave mine symbols, flags, and numbers unselected.
+Touch and hold a covered square for half a second to toggle its flag in either tap mode. Double-tapping the board should keep the page at the same zoom level. Swiping should scroll a wide board, and pinching should still zoom the page. Holding or dragging across cells should leave mine symbols, flags, and numbers unselected.
