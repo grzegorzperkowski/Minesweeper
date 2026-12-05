@@ -85,8 +85,8 @@ let reversibleLoss;
 let finishLossFeedback = null;
 let touchHold = null;
 let boardPan = null;
-let zoomPaddingLeft = 0;
-let zoomPaddingRight = 0;
+let zoomMarginLeft = 0;
+let zoomMarginRight = 0;
 
 function savedDifficulty() {
   try {
@@ -501,25 +501,25 @@ function updateBoardZoom() {
   const viewport = window.visualViewport;
   const zoomed = viewport?.scale > BOARD_PAN_ZOOM_THRESHOLD;
   const width = board.clientWidth;
-  const wide = zoomed && board.scrollWidth - zoomPaddingLeft - zoomPaddingRight > width;
-  board.classList.toggle("is-zoomed-with-overflow", wide);
-  board.classList.toggle("is-zoomed-without-overflow", zoomed && !wide);
-
   let left = 0;
   let right = 0;
-  if (wide && coarsePointerQuery.matches) {
+  if (zoomed && coarsePointerQuery.matches) {
     // Extend the scroll range by the part of the board frame outside the visible viewport.
     const start = board.getBoundingClientRect().left - document.documentElement.getBoundingClientRect().left + board.clientLeft;
     left = Math.round(Math.min(width, Math.max(0, viewport.pageLeft - start)));
     right = Math.round(Math.min(width, Math.max(0, start + width - viewport.pageLeft - viewport.width)));
   }
-  if (left === zoomPaddingLeft && right === zoomPaddingRight) return;
-  const contentLeft = board.scrollLeft - zoomPaddingLeft;
-  board.style.setProperty("--zoom-padding-left", `${left}px`);
-  board.style.setProperty("--zoom-padding-right", `${right}px`);
-  board.scrollLeft = contentLeft + left;
-  zoomPaddingLeft = left;
-  zoomPaddingRight = right;
+  const canPan = zoomed && board.scrollWidth - zoomMarginLeft - zoomMarginRight + left + right > width;
+  board.classList.toggle("is-zoomed-with-overflow", canPan);
+  board.classList.toggle("is-zoomed-without-overflow", zoomed && !canPan);
+  if (left === zoomMarginLeft && right === zoomMarginRight) return;
+  const previousLeft = board.scrollLeft;
+  board.style.setProperty("--zoom-margin-left", `${left}px`);
+  board.style.setProperty("--zoom-margin-right", `${right}px`);
+  board.scrollLeft = previousLeft + left - zoomMarginLeft;
+  if (boardPan) boardPan.left += board.scrollLeft - previousLeft;
+  zoomMarginLeft = left;
+  zoomMarginRight = right;
 }
 
 window.visualViewport?.addEventListener("resize", updateBoardZoom);
@@ -532,6 +532,7 @@ function startBoardPan(touches, scrolling = false) {
   const scale = viewport?.scale || 1;
   const fingers = touches.length;
   if (fingers !== 2 && !(fingers === 1 && scale > BOARD_PAN_ZOOM_THRESHOLD)) return;
+  if (scale > BOARD_PAN_ZOOM_THRESHOLD) updateBoardZoom();
   const maxLeft = board.scrollWidth - board.clientWidth;
   if (maxLeft <= 0) return;
   const first = touches[0];
@@ -539,10 +540,10 @@ function startBoardPan(touches, scrolling = false) {
   if (!board.contains(first.target) || !board.contains(second.target)) return;
 
   const left = Math.min(maxLeft, Math.max(0, board.scrollLeft));
-  const viewportStart = (fingers === 2 || scrolling) && scale > BOARD_PAN_ZOOM_THRESHOLD && getComputedStyle(board).overflowX === "hidden"
-    ? { x: viewport.pageLeft, y: viewport.pageTop }
+  const viewportLeft = board.classList.contains("is-zoomed-with-overflow") && coarsePointerQuery.matches
+    ? viewport.pageLeft
     : null;
-  boardPan = { first, second, fingers, scale, left, maxLeft, viewportStart, scrolling };
+  boardPan = { first, second, fingers, scale, left, viewportLeft, scrolling };
 }
 
 elements.boardScroll.addEventListener("touchstart", (event) => startBoardPan(event.touches), { passive: true });
@@ -550,19 +551,13 @@ elements.boardScroll.addEventListener("touchstart", (event) => startBoardPan(eve
 // Register before touchstart so the browser waits for the first move's decision.
 elements.boardScroll.addEventListener("touchmove", (move) => {
   if (!boardPan) return;
-  const { first, second, fingers, scale, left, maxLeft, viewportStart } = boardPan;
-  if (move.touches.length !== fingers) {
+  const { first, second, fingers, scale, left, viewportLeft } = boardPan;
+  const viewport = window.visualViewport;
+  if (move.touches.length !== fingers
+    || (viewportLeft === null && !move.cancelable)
+    || (viewportLeft !== null && (Math.abs(viewport.scale - scale) >= 0.01 || Math.abs(viewport.pageLeft - viewportLeft) >= 1))) {
     boardPan = null;
     return;
-  }
-  if (!move.cancelable) {
-    const viewport = window.visualViewport;
-    // The browser can claim the first finger's motion before the second catches up.
-    if (!viewportStart || Math.abs(viewport.scale - scale) >= 0.01
-      || Math.abs(viewport.pageLeft - viewportStart.x) >= 1 || Math.abs(viewport.pageTop - viewportStart.y) >= 1) {
-      boardPan = null;
-      return;
-    }
   }
   const firstIndex = move.touches[0].identifier === first.identifier ? 0 : 1;
   const a = move.touches[firstIndex];
@@ -578,24 +573,39 @@ elements.boardScroll.addEventListener("touchmove", (move) => {
     const horizontalDistance = Math.abs(x) * scale;
     const verticalDistance = Math.abs(y) * scale;
     const horizontalProduct = ax * bx;
-    // Let the browser handle pinching and vertical movement from the start.
-    if (verticalDistance > Math.max(6, horizontalDistance)
-      || (horizontalProduct !== 0 && Math.hypot(ax - bx, ay - by) * scale > Math.max(12, horizontalDistance))) {
+    if (verticalDistance > Math.max(6, horizontalDistance)) {
+      // Start measuring sideways travel again after the browser handles vertical motion.
+      if (viewportLeft !== null) {
+        boardPan.first = a;
+        boardPan.second = b;
+      } else {
+        boardPan = null;
+      }
+      return;
+    }
+    if (viewportLeft === null && horizontalProduct !== 0
+      && Math.hypot(ax - bx, ay - by) * scale > Math.max(12, horizontalDistance)) {
       boardPan = null;
       return;
     }
-    if (horizontalDistance < (fingers === 2 ? 12 : 4) || horizontalProduct <= 0) return;
+    // Both fingers must travel far enough to distinguish a pan from an anchored pinch.
+    const panDistance = fingers === 2 && viewportLeft !== null
+      ? Math.min(Math.abs(ax), Math.abs(bx)) * scale
+      : horizontalDistance;
+    if (panDistance < (fingers === 2 ? 12 : 4) || horizontalProduct <= 0) return;
     cancelTouchHold();
     boardPan.scrolling = true;
   }
 
   if (move.cancelable) move.preventDefault();
   // Both the client coordinates and scrollLeft use layout CSS pixels.
+  const board = elements.boardScroll;
+  const maxLeft = board.scrollWidth - board.clientWidth;
   const requestedLeft = left - x;
   const nextLeft = Math.min(maxLeft, Math.max(0, requestedLeft));
   // Discard travel beyond an edge so reversing direction moves the board immediately.
   if (nextLeft !== requestedLeft) boardPan.left = nextLeft + x;
-  elements.boardScroll.scrollLeft = nextLeft;
+  board.scrollLeft = nextLeft;
 }, { passive: false });
 
 function endBoardPan(event) {

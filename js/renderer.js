@@ -47,32 +47,39 @@ function cellPresentation(cell) {
 }
 
 function renderBoard(boardElement, game) {
-  const fragment = document.createDocumentFragment();
+  const { rows, columns } = game.difficulty;
+  // Keep the touch target in place when a long press changes a flag.
+  const rebuild = boardElement.childElementCount !== rows * columns;
+  const fragment = rebuild ? document.createDocumentFragment() : null;
   const gameIsOver = game.state === "won" || game.state === "lost";
   const focusedCell = document.activeElement?.closest(".cell");
-  boardElement.style.setProperty("--columns", game.difficulty.columns);
-  boardElement.style.setProperty("--rows", game.difficulty.rows);
+  boardElement.style.setProperty("--columns", columns);
+  boardElement.style.setProperty("--rows", rows);
   boardElement.classList.toggle("is-lost", game.state === "lost");
 
   game.cells.forEach((row) => row.forEach((cell) => {
     const { classes, text, label } = cellPresentation(cell);
-    const button = document.createElement("button");
-    button.type = "button";
+    const button = fragment ? document.createElement("button") : boardElement.children[cell.row * columns + cell.column];
+    if (fragment) {
+      button.type = "button";
+      button.dataset.row = cell.row;
+      button.dataset.column = cell.column;
+      fragment.append(button);
+    }
     button.className = classes.join(" ");
-    button.dataset.row = cell.row;
-    button.dataset.column = cell.column;
     button.textContent = text;
     button.setAttribute("aria-label", label);
     button.disabled = gameIsOver;
-    fragment.append(button);
   }));
 
-  const replacement = !gameIsOver && boardElement.contains(focusedCell)
-    ? fragment.querySelector(`[data-row="${focusedCell.dataset.row}"][data-column="${focusedCell.dataset.column}"]`)
-    : null;
-  boardElement.replaceChildren(fragment);
-  replacement?.focus({ preventScroll: true });
-  boardElement.setAttribute("aria-label", `${game.difficulty.label} Minesweeper board, ${game.difficulty.columns} columns by ${game.difficulty.rows} rows`);
+  if (fragment) {
+    const replacement = !gameIsOver && boardElement.contains(focusedCell)
+      ? fragment.querySelector(`[data-row="${focusedCell.dataset.row}"][data-column="${focusedCell.dataset.column}"]`)
+      : null;
+    boardElement.replaceChildren(fragment);
+    replacement?.focus({ preventScroll: true });
+  }
+  boardElement.setAttribute("aria-label", `${game.difficulty.label} Minesweeper board, ${columns} columns by ${rows} rows`);
 }
 
 function renderGameInfo(elements, game) {
