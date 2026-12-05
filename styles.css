@@ -320,14 +320,18 @@ select { min-height: 42px; padding: 8px 34px 8px 10px; border-color: var(--contr
 
 .status-line { min-height: 24px; margin: 16px 0 10px; color: var(--muted); font-size: .9rem; font-weight: 650; }
 
+.board-scroll, .board, .cell {
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 .board-scroll {
   width: fit-content;
   max-width: 100%;
   margin-inline: auto;
   overflow: auto;
-  touch-action: manipulation;
-  -webkit-user-select: none;
-  user-select: none;
   padding: 8px;
   border: 1px solid var(--board-frame-border);
   border-radius: 10px;
