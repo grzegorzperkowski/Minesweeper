@@ -537,26 +537,29 @@ elements.boardScroll.addEventListener("touchmove", (move) => {
   const firstIndex = move.touches[0].identifier === first.identifier ? 0 : 1;
   const a = move.touches[firstIndex];
   const b = move.touches[1 - firstIndex] ?? a;
-  const ax = a.screenX - first.screenX;
-  const ay = a.screenY - first.screenY;
-  const bx = b.screenX - second.screenX;
-  const by = b.screenY - second.screenY;
+  const ax = a.clientX - first.clientX;
+  const ay = a.clientY - first.clientY;
+  const bx = b.clientX - second.clientX;
+  const by = b.clientY - second.clientY;
   const x = (ax + bx) / 2;
   const y = (ay + by) / 2;
 
   if (!boardPan.scrolling) {
+    const horizontalDistance = Math.abs(x) * scale;
+    const verticalDistance = Math.abs(y) * scale;
     // Let the browser handle pinching and vertical movement from the start.
-    if (Math.hypot(ax - bx, ay - by) > Math.max(12, Math.abs(x)) || Math.abs(y) > Math.max(6, Math.abs(x))) {
+    if (Math.hypot(ax - bx, ay - by) * scale > Math.max(12, horizontalDistance) || verticalDistance > Math.max(6, horizontalDistance)) {
       boardPan = null;
       return;
     }
-    if (Math.abs(x) < 4 || ax * bx <= 0) return;
+    if (horizontalDistance < 4 || ax * bx <= 0) return;
     cancelTouchHold();
     boardPan.scrolling = true;
   }
 
   move.preventDefault();
-  elements.boardScroll.scrollLeft = Math.min(maxLeft, Math.max(0, left - x / scale));
+  // Both the client coordinates and scrollLeft use layout CSS pixels.
+  elements.boardScroll.scrollLeft = Math.min(maxLeft, Math.max(0, left - x));
 }, { passive: false });
 
 function endBoardPan(event) {
