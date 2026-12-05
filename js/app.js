@@ -83,6 +83,7 @@ let pendingConfirm = null;
 let reversibleLossRecord;
 let finishLossFeedback = null;
 let touchHold = null;
+let boardPan = null;
 
 function savedDifficulty() {
   try {
@@ -495,6 +496,51 @@ document.addEventListener("touchmove", (event) => {
   if (touch && Math.hypot(touch.clientX - start.clientX, touch.clientY - start.clientY) > TOUCH_HOLD_TOLERANCE) {
     cancelTouchHold();
   }
+}, { passive: true });
+
+elements.boardScroll.addEventListener("touchstart", (event) => {
+  boardPan?.abort();
+  const board = elements.boardScroll;
+  if (event.touches.length !== 2 || board.scrollWidth <= board.clientWidth) return;
+  const first = event.touches[0];
+  const second = event.touches[1];
+  if (!board.contains(first.target) || !board.contains(second.target)) return;
+
+  boardPan = new AbortController();
+  const gesture = boardPan;
+  const left = board.scrollLeft;
+  let scrolling = false;
+  board.addEventListener("touchmove", (move) => {
+    if (move.touches.length !== 2 || !move.cancelable) {
+      gesture.abort();
+      return;
+    }
+    const firstIndex = move.touches[0].identifier === first.identifier ? 0 : 1;
+    const a = move.touches[firstIndex];
+    const b = move.touches[1 - firstIndex];
+    const ax = a.clientX - first.clientX;
+    const ay = a.clientY - first.clientY;
+    const bx = b.clientX - second.clientX;
+    const by = b.clientY - second.clientY;
+    const x = (ax + bx) / 2;
+    const y = (ay + by) / 2;
+
+    if (!scrolling) {
+      // Let the browser handle pinching and vertical movement from the start.
+      if (Math.hypot(ax - bx, ay - by) > Math.max(12, Math.abs(x)) || Math.abs(y) > Math.max(6, Math.abs(x))) {
+        gesture.abort();
+        return;
+      }
+      if (Math.abs(x) < 4 || ax * bx <= 0) return;
+      scrolling = true;
+    }
+
+    move.preventDefault();
+    board.scrollLeft = left - x;
+  }, { passive: false, signal: gesture.signal });
+  const endPan = () => gesture.abort();
+  board.addEventListener("touchend", endPan, { passive: true, signal: gesture.signal });
+  board.addEventListener("touchcancel", endPan, { passive: true, signal: gesture.signal });
 }, { passive: true });
 
 elements.board.addEventListener("click", (event) => {

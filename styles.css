@@ -332,6 +332,7 @@ select { min-height: 42px; padding: 8px 34px 8px 10px; border-color: var(--contr
   max-width: 100%;
   margin-inline: auto;
   overflow: auto;
+  overscroll-behavior-x: none;
   padding: 8px;
   border: 1px solid var(--board-frame-border);
   border-radius: 10px;
