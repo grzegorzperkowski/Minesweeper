@@ -340,6 +340,10 @@ select { min-height: 42px; padding: 8px 34px 8px 10px; border-color: var(--contr
   box-shadow: inset 1px 1px 3px rgba(0, 0, 0, .34);
 }
 .board-scroll.is-zoomed-without-overflow { overscroll-behavior-x: auto; }
+@media (pointer: coarse) {
+  /* Keep native touch scrolling from overwriting the zoomed board's position. */
+  .board-scroll.is-zoomed-with-overflow { overflow: hidden; }
+}
 .board {
   display: grid;
   width: max-content;

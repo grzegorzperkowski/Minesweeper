@@ -503,7 +503,9 @@ document.addEventListener("touchmove", (event) => {
 function updateBoardZoom() {
   const board = elements.boardScroll;
   const zoomed = window.visualViewport?.scale > BOARD_PAN_ZOOM_THRESHOLD;
-  board.classList.toggle("is-zoomed-without-overflow", zoomed && board.scrollWidth <= board.clientWidth);
+  const wide = zoomed && board.scrollWidth > board.clientWidth;
+  board.classList.toggle("is-zoomed-with-overflow", wide);
+  board.classList.toggle("is-zoomed-without-overflow", zoomed && !wide);
 }
 
 window.visualViewport?.addEventListener("resize", updateBoardZoom);
