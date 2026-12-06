@@ -1,6 +1,7 @@
 (() => {
   const button = document.querySelector("#save-diagnostics");
   if (!button) return;
+  const control = button.parentElement;
 
   const WINDOW_MS = 10_000;
   const MAX_EVENTS = 300;
@@ -79,10 +80,14 @@
   }
 
   function positionButton() {
-    if (viewport) {
-      const y = viewport.offsetTop + viewport.height - window.innerHeight;
-      button.parentElement.style.transform = `translate(${viewport.offsetLeft}px, ${y}px) scale(${1 / viewport.scale})`;
-    }
+    const scale = viewport?.scale ?? 1;
+    const zoomed = scale > 1;
+    const x = viewport?.pageLeft ?? window.scrollX;
+    const top = viewport?.pageTop ?? window.scrollY;
+    // At zoom, the top edge avoids relying on the browser toolbar's reported height.
+    const y = zoomed ? top : top + (viewport?.height ?? window.innerHeight);
+    const position = `translate(${x}px, ${y}px) scale(${1 / scale})`;
+    control.style.transform = zoomed ? position : `${position} translateY(-100%)`;
     queueView();
   }
 
@@ -123,7 +128,7 @@
   });
 
   board.addEventListener("scroll", queueView, { passive: true });
-  window.addEventListener("scroll", queueView, { passive: true });
+  window.addEventListener("scroll", positionButton, { passive: true });
   window.addEventListener("resize", positionButton);
   viewport?.addEventListener("scroll", positionButton);
   viewport?.addEventListener("resize", positionButton);
@@ -131,7 +136,10 @@
     log("page-hide", { persisted: event.persisted });
     saveTrace();
   });
-  window.addEventListener("pageshow", event => record("page-show", { persisted: event.persisted }));
+  window.addEventListener("pageshow", event => {
+    log("page-show", { persisted: event.persisted });
+    positionButton();
+  });
   document.addEventListener("visibilitychange", () => {
     log("visibility", { state: document.visibilityState });
     if (document.hidden) saveTrace();
@@ -156,5 +164,5 @@
   window.MinesweeperDiagnostics = { record, move };
   log("page-load", { build, navigation: performance.getEntriesByType("navigation")[0]?.type });
   positionButton();
-  button.parentElement.hidden = false;
+  control.hidden = false;
 })();

@@ -447,14 +447,15 @@ select { min-height: 42px; padding: 8px 34px 8px 10px; border-color: var(--contr
 .playground-link { margin-top: 1.5rem; text-align: center; font-size: .9rem; color: var(--muted); }
 .playground-link a { color: inherit; }
 .diagnostics-export {
-  position: fixed;
-  z-index: 5;
-  bottom: 0;
+  position: absolute;
+  z-index: 101;
+  top: 0;
   left: 0;
   padding: 8px;
   padding-left: max(8px, env(safe-area-inset-left));
+  padding-top: max(8px, env(safe-area-inset-top));
   padding-bottom: max(8px, env(safe-area-inset-bottom));
-  transform-origin: bottom left;
+  transform-origin: top left;
   pointer-events: none;
 }
 .diagnostics-export .button { min-height: 44px; padding-inline: 10px; font-size: .8rem; pointer-events: auto; }
