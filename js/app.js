@@ -40,6 +40,7 @@ const GAME_STORAGE_VERSION = 1;
 const TOUCH_HOLD_MS = 300;
 const TOUCH_TAP_TOLERANCE = 10;
 const BOARD_PAN_ZOOM_THRESHOLD = 1.01;
+const SINGLE_FINGER_PAN_RATIO = 1.25;
 const systemThemeQuery = window.matchMedia("(prefers-color-scheme: dark)");
 const coarsePointerQuery = window.matchMedia("(pointer: coarse)");
 
@@ -480,7 +481,8 @@ document.addEventListener("touchstart", (event) => {
   const cell = event.target.closest?.("#board .cell.is-covered:not(:disabled)");
   if (!cell) return;
 
-  const hold = { cell, start: event.changedTouches[0], startedAt: event.timeStamp, canceled: false, flagged: false };
+  const scale = window.visualViewport?.scale ?? 1;
+  const hold = { cell, start: event.changedTouches[0], startedAt: event.timeStamp, scale, canceled: false, flagged: false };
   touchHold = hold;
   hold.timer = window.setTimeout(() => flagTouchHold(hold), TOUCH_HOLD_MS);
 
@@ -491,7 +493,7 @@ document.addEventListener("touchstart", (event) => {
     const distance = touchDistance(hold.start, touch);
     window.clearTimeout(hold.timer);
     if (release.type === "touchend") {
-      if (distance > TOUCH_TAP_TOLERANCE) hold.canceled = true;
+      if (distance * hold.scale > TOUCH_TAP_TOLERANCE) hold.canceled = true;
       if (release.timeStamp - hold.startedAt >= TOUCH_HOLD_MS) flagTouchHold(hold);
       if (release.cancelable) {
         // The compatibility click can focus a partly visible cell and scroll the board.
@@ -503,7 +505,7 @@ document.addEventListener("touchstart", (event) => {
       }
     }
     diagnostics?.record("cell-touch-release", {
-      event: release.type, distance, duration: release.timeStamp - hold.startedAt,
+      event: release.type, distance, scale: hold.scale, duration: release.timeStamp - hold.startedAt,
       canceled: hold.canceled, flagged: hold.flagged, cancelable: release.cancelable,
       prevented: release.defaultPrevented,
     });
@@ -516,9 +518,9 @@ document.addEventListener("touchstart", (event) => {
 
 document.addEventListener("touchmove", (event) => {
   if (!touchHold || touchHold.canceled || touchHold.flagged) return;
-  const { start } = touchHold;
+  const { start, scale } = touchHold;
   const touch = Array.from(event.changedTouches).find(item => item.identifier === start.identifier);
-  if (touch && touchDistance(start, touch) > TOUCH_TAP_TOLERANCE) {
+  if (touch && touchDistance(start, touch) * scale > TOUCH_TAP_TOLERANCE) {
     cancelTouchHold();
   }
 }, { passive: true });
@@ -606,24 +608,33 @@ elements.boardScroll.addEventListener("touchmove", (move) => {
   if (!boardPan.scrolling) {
     const horizontalDistance = Math.abs(x) * scale;
     const verticalDistance = Math.abs(y) * scale;
-    if (verticalDistance > Math.max(6, horizontalDistance)) {
-      diagnostics?.move("vertical", move, x, y);
-      // Start measuring sideways travel again after the browser handles vertical motion.
-      if (viewportLeft !== null) {
-        boardPan.first = a;
-        boardPan.second = b;
-      } else {
-        boardPan = null;
+    if (fingers === 1) {
+      if (move.cancelable && Math.max(horizontalDistance, verticalDistance) <= TOUCH_TAP_TOLERANCE) {
+        diagnostics?.move("below-swipe-threshold", move, x, y);
+        return;
       }
-      return;
-    }
-    if (fingers === 1 && Math.abs(x) <= TOUCH_TAP_TOLERANCE) {
-      // Keep horizontal tap drift from becoming a native viewport gesture.
-      if (viewportLeft !== null && horizontalDistance > verticalDistance && move.cancelable) move.preventDefault();
-      diagnostics?.move("below-swipe-threshold", move, x, y);
-      return;
-    }
-    if (fingers === 2) {
+      if (!move.cancelable || horizontalDistance <= verticalDistance) {
+        diagnostics?.move(move.cancelable ? "vertical" : "native-scroll", move, x, y);
+        cancelTouchHold();
+        boardPan = null;
+        return;
+      }
+      // The browser can lock a near-diagonal gesture to the blocked horizontal axis.
+      if (horizontalDistance <= verticalDistance * SINGLE_FINGER_PAN_RATIO) {
+        boardPan.previousScreenY = first.screenY;
+      }
+    } else {
+      if (verticalDistance > Math.max(6, horizontalDistance)) {
+        diagnostics?.move("vertical", move, x, y);
+        // Start measuring sideways travel again after the browser handles vertical motion.
+        if (viewportLeft !== null) {
+          boardPan.first = a;
+          boardPan.second = b;
+        } else {
+          boardPan = null;
+        }
+        return;
+      }
       // The slower finger distinguishes a parallel swipe from a pinch with a moving center.
       const smallerMove = Math.min(Math.abs(ax), Math.abs(bx)) * scale;
       if (smallerMove < 12 || ax * bx <= 0) {
@@ -641,6 +652,12 @@ elements.boardScroll.addEventListener("touchmove", (move) => {
   }
 
   if (move.cancelable) move.preventDefault();
+  if (boardPan.previousScreenY !== undefined) {
+    window.scrollBy({ top: (boardPan.previousScreenY - a.screenY) / scale, behavior: "instant" });
+    boardPan.previousScreenY = a.screenY;
+    diagnostics?.move("vertical-pan", move, x, y);
+    return;
+  }
   // Both the client coordinates and scrollLeft use layout CSS pixels.
   const board = elements.boardScroll;
   const maxLeft = board.scrollWidth - board.clientWidth;
