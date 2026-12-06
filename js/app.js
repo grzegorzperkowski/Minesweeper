@@ -414,7 +414,7 @@ function completeGame(action) {
   }
 }
 
-function continueAfterLoss() {
+function continueAfterLoss(event) {
   const exploded = elements.board.querySelector(".cell.is-exploded");
   const row = exploded?.dataset.row;
   const column = exploded?.dataset.column;
@@ -427,6 +427,7 @@ function continueAfterLoss() {
   render("continued");
   saveGame();
   if (game.state === "playing") startTimer();
+  if (event.detail !== 0) return;
 
   const focusContinuedCell = () => {
     const restoredCell = row != null
@@ -531,10 +532,7 @@ document.addEventListener("touchstart", (event) => {
       if (release.cancelable) {
         // The compatibility click can focus a partly visible cell and scroll the board.
         release.preventDefault();
-        if (!hold.canceled && !hold.flagged) {
-          cell.focus({ preventScroll: true });
-          activateCell(cell);
-        }
+        if (!hold.canceled && !hold.flagged) activateCell(cell);
       }
     }
     diagnostics?.record("cell-touch-release", {
@@ -609,6 +607,8 @@ function startBoardPan(touches, scrolling = false) {
 }
 
 elements.boardScroll.addEventListener("touchstart", (event) => {
+  const focused = document.activeElement;
+  if (focused && elements.boardScroll.contains(focused)) focused.blur();
   startBoardPan(event.touches);
   diagnostics?.record("pan-start", { fingers: event.touches.length, tracking: Boolean(boardPan) });
 }, { passive: true });

@@ -154,9 +154,13 @@ body {
 
 button, select { font: inherit; }
 
-button:focus-visible, select:focus-visible, .board-scroll:focus-visible, .cell:focus-visible {
+button:focus-visible, select:focus-visible, .board-scroll:focus-visible {
   outline: 3px solid var(--focus);
   outline-offset: 3px;
+}
+.cell:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -5px;
 }
 
 .app-shell { padding: clamp(16px, 4vw, 48px) 16px 48px; }
