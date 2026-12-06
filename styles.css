@@ -389,7 +389,14 @@ select { min-height: 42px; padding: 8px 34px 8px 10px; border-color: var(--contr
   background: var(--covered);
 }
 .cell.is-covered:hover { background: var(--covered-hover); }
-.cell.is-flagged { color: var(--flag); }
+.cell.is-flagged {
+  color: var(--flag);
+  --flag-placed-bg: color-mix(in srgb, var(--accent) 53%, var(--covered));
+}
+.cell.flag-held { background-color: var(--covered-light); }
+.cell.is-flagged.flag-held { background-color: var(--flag-placed-bg); }
+.cell.flag-feedback { animation: flag-removed 250ms ease-out; }
+.cell.is-flagged.flag-feedback { animation-name: flag-placed; }
 .cell[data-smart-hint] { box-shadow: inset 0 0 0 3px var(--hint-color); }
 .cell[data-smart-hint="safe"] { --hint-color: var(--success); }
 .cell[data-smart-hint="mine"] { --hint-color: var(--danger); }
@@ -432,6 +439,14 @@ select { min-height: 42px; padding: 8px 34px 8px 10px; border-color: var(--contr
   100% { transform: scale(1.1); }
 }
 
+@keyframes flag-placed {
+  from { background-color: var(--flag-placed-bg); }
+}
+
+@keyframes flag-removed {
+  from { background-color: var(--covered-light); }
+}
+
 @media (max-width: 650px) {
   :root { --cell-size: 30px; }
   .game-card { padding: 18px; }
@@ -453,6 +468,7 @@ select { min-height: 42px; padding: 8px 34px 8px 10px; border-color: var(--contr
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+  .cell.flag-feedback { animation-duration: 250ms !important; animation-timing-function: steps(1, end); }
   .board.is-lost { box-shadow: 0 0 0 4px var(--danger); }
   .cell.is-exploded { outline: 3px solid #4c0f15; outline-offset: -5px; transform: none; }
 }

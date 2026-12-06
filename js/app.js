@@ -448,6 +448,9 @@ function actOnCell(row, column, action) {
     completeGame(result.kind);
   } else {
     render(result.kind);
+    if (action === "flag") {
+      elements.board.children[row * game.difficulty.columns + column].classList.add("flag-feedback");
+    }
     saveGame();
   }
 }
@@ -502,6 +505,7 @@ function flagTouchHold(hold) {
   if (hold.canceled || hold.flagged || document.hidden || !elements.board.contains(hold.cell)) return;
   hold.flagged = true;
   actOnCell(Number(hold.cell.dataset.row), Number(hold.cell.dataset.column), "flag");
+  hold.cell.classList.replace("flag-feedback", "flag-held");
 }
 
 function touchDistance(start, touch) {
@@ -535,6 +539,7 @@ document.addEventListener("touchstart", (event) => {
         if (!hold.canceled && !hold.flagged) activateCell(cell);
       }
     }
+    if (hold.flagged) cell.classList.replace("flag-held", "flag-feedback");
     diagnostics?.record("cell-touch-release", {
       event: release.type, distance, scale: hold.scale, duration: release.timeStamp - hold.startedAt,
       canceled: hold.canceled, flagged: hold.flagged, cancelable: release.cancelable,
