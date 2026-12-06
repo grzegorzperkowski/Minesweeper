@@ -445,11 +445,83 @@ function toggleFlag(game, row, column) {
   return { kind: cell.flagged ? "flagged" : "unflagged" };
 }
 
+function squareLabel({ row, column }) {
+  return `R${row + 1} C${column + 1}`;
+}
+
+function findSmartHint({ state, cells, mineTotal }) {
+  if (state === "lost" || state === "won") return { message: "Start a new game to use Smart Help." };
+  const squares = cells.flat();
+  const covered = squares.filter((cell) => cell.number === null);
+  if (state === "ready") {
+    const cell = covered.find((item) => !item.flagged) ?? covered[0];
+    return { cell, kind: "safe", reason: "Your first reveal is safe because it places the mines." };
+  }
+
+  const constraints = squares.filter((cell) => cell.number !== null).map((cell) => ({
+    cells: getNeighbors({ cells }, cell.row, cell.column).filter((neighbor) => neighbor.number === null),
+    need: cell.number,
+    label: `the ${cell.number} at ${squareLabel(cell)}`,
+  }));
+  constraints.push({ cells: covered, need: mineTotal, label: "the board’s mine total" });
+
+  const flagConflict = constraints.find(({ cells, need }) => cells.filter((cell) => cell.flagged).length > need);
+  const confirmedMines = new Set();
+
+  function resolve(candidates, need, source) {
+    if (candidates.length === 0 || (need !== 0 && need !== candidates.length)) return null;
+    const kind = need === 0 ? "safe" : "mine";
+    const cell = kind === "safe"
+      ? candidates.find((candidate) => candidate.flagged) ?? candidates[0]
+      : candidates.find((candidate) => !candidate.flagged);
+    if (cell) {
+      const mines = need === 1 ? "one mine" : `${need} mines`;
+      const remaining = candidates.length === 1 ? "one unresolved square" : `${candidates.length} unresolved squares`;
+      return { cell, kind, reason: `${source} leaves ${mines} in ${remaining}.` };
+    }
+    candidates.forEach((candidate) => confirmedMines.add(candidate));
+    return null;
+  }
+
+  for (;;) {
+    const confirmedCount = confirmedMines.size;
+    const pending = constraints.map(({ cells, need, label }) => {
+      const unknown = cells.filter((cell) => !confirmedMines.has(cell));
+      return { cells: unknown, need: need - (cells.length - unknown.length), label };
+    }).filter(({ cells }) => cells.length > 0);
+
+    for (const clue of pending) {
+      const hint = resolve(clue.cells, clue.need, `Using ${clue.label}`);
+      if (hint) return hint;
+    }
+    if (confirmedMines.size > confirmedCount) continue;
+
+    for (const larger of pending) {
+      const neighbors = new Set(larger.cells);
+      for (const smaller of pending) {
+        const difference = larger.cells.length - smaller.cells.length;
+        const need = larger.need - smaller.need;
+        if (difference <= 0 || (need !== 0 && need !== difference)) continue;
+        if (!smaller.cells.every((cell) => neighbors.has(cell))) continue;
+        const extra = larger.cells.filter((cell) => !smaller.cells.includes(cell));
+        const hint = resolve(extra, need, `Comparing ${smaller.label} with ${larger.label}`);
+        if (hint) return hint;
+      }
+    }
+    if (confirmedMines.size === confirmedCount) break;
+  }
+
+  return { message: flagConflict
+    ? `Check the flags. There are more flags than mines allowed by ${flagConflict.label}.`
+    : "No certain move found from the visible clues." };
+}
+
 window.MinesweeperRules = Object.freeze({
   getNeighbors,
   generateMines,
   revealCell,
   toggleFlag,
+  findSmartHint,
   canUndoTriggeredMine,
   undoTriggeredMine,
 });

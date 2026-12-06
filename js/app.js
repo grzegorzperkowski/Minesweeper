@@ -1,6 +1,6 @@
 (() => {
 const { DIFFICULTIES, createGame } = window.MinesweeperState;
-const { revealCell, toggleFlag, canUndoTriggeredMine, undoTriggeredMine } = window.MinesweeperRules;
+const { revealCell, toggleFlag, findSmartHint, canUndoTriggeredMine, undoTriggeredMine } = window.MinesweeperRules;
 const { renderBoard, renderGameInfo, renderMode, renderStatus, showResult } = window.MinesweeperRenderer;
 const diagnostics = window.MinesweeperDiagnostics;
 
@@ -10,6 +10,7 @@ const elements = {
   difficultySelect: document.querySelector("#difficulty-select"),
   themeToggle: document.querySelector("#theme-toggle"),
   newGameButton: document.querySelector("#new-game-button"),
+  smartHelpButton: document.querySelector("#smart-help-button"),
   revealModeButton: document.querySelector("#reveal-mode-button"),
   flagModeButton: document.querySelector("#flag-mode-button"),
   statusLine: document.querySelector("#status-line"),
@@ -89,6 +90,7 @@ let touchHold = null;
 let boardPan = null;
 let zoomMarginLeft = 0;
 let zoomMarginRight = 0;
+let hintCell = null;
 
 function savedDifficulty() {
   try {
@@ -245,6 +247,7 @@ function startTimer() {
 }
 
 function render(action) {
+  clearSmartHint();
   elements.gameCard.style.setProperty("--columns", game.difficulty.columns);
   renderBoard(elements.board, game);
   updateBoardZoom();
@@ -273,6 +276,7 @@ function requestRestart({ title = "Restart this game?", acceptLabel = "New Game"
     return;
   }
   if (elements.confirmDialog.open) return;
+  clearSmartHint();
 
   const wasPlaying = game.state === "playing";
   if (wasPlaying) {
@@ -451,10 +455,39 @@ function activateCell(cell) {
   actOnCell(Number(cell.dataset.row), Number(cell.dataset.column), inputMode);
 }
 
+function clearSmartHint() {
+  if (!hintCell) return;
+  hintCell.removeAttribute("data-smart-hint");
+  hintCell.removeAttribute("aria-describedby");
+  hintCell = null;
+}
+
+function showSmartHint() {
+  clearSmartHint();
+  const cells = game.cells.map((row) => row.map((cell) => ({
+    row: cell.row, column: cell.column, flagged: cell.flagged,
+    number: cell.revealed ? cell.adjacentMines : null,
+  })));
+  const hint = findSmartHint({ state: game.state, cells, mineTotal: game.difficulty.mines });
+  if (hint.message) {
+    elements.statusLine.textContent = hint.message;
+    return;
+  }
+
+  const { row, column, flagged } = hint.cell;
+  hintCell = elements.board.children[row * game.difficulty.columns + column];
+  hintCell.dataset.smartHint = hint.kind;
+  hintCell.setAttribute("aria-describedby", "status-line");
+  const result = hint.kind === "mine" ? "contains a mine" : "is safe";
+  const instruction = hint.kind === "safe" && flagged ? " Remove its flag to reveal it." : "";
+  elements.statusLine.textContent = `R${row + 1} C${column + 1} ${result}. ${hint.reason}${instruction}`;
+  hintCell.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+}
+
 function setMode(mode) {
   inputMode = mode;
   renderMode(elements, inputMode);
-  elements.statusLine.textContent = mode === "reveal" ? "Reveal mode selected." : "Flag mode selected.";
+  if (!hintCell) elements.statusLine.textContent = mode === "reveal" ? "Reveal mode selected." : "Flag mode selected.";
   saveGame();
 }
 
@@ -700,6 +733,10 @@ elements.board.addEventListener("contextmenu", (event) => {
 
 elements.revealModeButton.addEventListener("click", () => setMode("reveal"));
 elements.flagModeButton.addEventListener("click", () => setMode("flag"));
+if (elements.smartHelpButton && findSmartHint) {
+  elements.smartHelpButton.addEventListener("click", showSmartHint);
+  elements.smartHelpButton.hidden = false;
+}
 
 elements.newGameButton.addEventListener("click", () => {
   requestRestart({
