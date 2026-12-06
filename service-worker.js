@@ -1,5 +1,5 @@
 const CACHE_PREFIX = "minesweeper-shell-";
-const CACHE_NAME = `${CACHE_PREFIX}v21`;
+const CACHE_NAME = `${CACHE_PREFIX}v22`;
 const NETWORK_TIMEOUT_MS = 1800;
 const ROOT = new URL("./", self.registration.scope);
 const INDEX_URL = new URL("index.html", ROOT).href;
@@ -10,6 +10,7 @@ const APP_SHELL = [
   "js/game-state.js",
   "js/game-rules.js",
   "js/renderer.js",
+  "js/diagnostics.js",
   "js/app.js",
   "pwa-register.js",
   "manifest.webmanifest",
@@ -25,7 +26,10 @@ self.addEventListener("activate", event => event.waitUntil(Promise.all([
   caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME).map(key => caches.delete(key)))),
   self.clients.claim()
 ])));
-self.addEventListener("message", event => { if (event.data?.type === "SKIP_WAITING") event.waitUntil(self.skipWaiting()); });
+self.addEventListener("message", event => {
+  if (event.data?.type === "SKIP_WAITING") event.waitUntil(self.skipWaiting());
+  if (event.data?.type === "GET_VERSION") event.source?.postMessage({ type: "MINESWEEPER_VERSION", version: CACHE_NAME });
+});
 async function networkFirst(request) {
   const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(), NETWORK_TIMEOUT_MS);
   try {

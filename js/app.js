@@ -2,6 +2,7 @@
 const { DIFFICULTIES, createGame } = window.MinesweeperState;
 const { revealCell, toggleFlag, canUndoTriggeredMine, undoTriggeredMine } = window.MinesweeperRules;
 const { renderBoard, renderGameInfo, renderMode, renderStatus, showResult } = window.MinesweeperRenderer;
+const diagnostics = window.MinesweeperDiagnostics;
 
 const elements = {
   gameCard: document.querySelector(".game-card"),
@@ -249,6 +250,7 @@ function render(action) {
   renderGameInfo(elements, game);
   renderMode(elements, inputMode);
   renderStatus(elements.statusLine, game, action);
+  diagnostics?.record("render", { action, difficulty: game.difficultyKey });
 }
 
 function startNewGame(difficultyKey, action = "ready", { focus = true } = {}) {
@@ -337,6 +339,7 @@ function resetZoomAfterMine(saved) {
   }
 
   const meta = document.querySelector('meta[name="viewport"]');
+  diagnostics?.record("reset-zoom-after-mine", { scale: viewport.scale });
   const original = meta.content;
   const lostGame = game;
   meta.content = `${original}, minimum-scale=1, maximum-scale=1`;
@@ -348,6 +351,7 @@ function resetZoomAfterMine(saved) {
       try {
         const url = new URL(window.location.href);
         url.searchParams.set(VIEW_RESET_PARAM, "1");
+        diagnostics?.record("reload-after-mine");
         window.location.replace(url.href);
         return;
       } catch { /* Keep the result available if reloading is blocked. */ }
@@ -431,6 +435,7 @@ function continueAfterLoss() {
 
 function actOnCell(row, column, action) {
   const result = action === "flag" ? toggleFlag(game, row, column) : revealCell(game, row, column);
+  diagnostics?.record("cell-action", { row, column, action, result: result.kind });
   if (result.kind === "ignored") return;
   if (result.started) startTimer();
   if (result.kind === "won" || result.kind === "lost") {
@@ -483,9 +488,10 @@ document.addEventListener("touchstart", (event) => {
   function finishTouch(release) {
     const touch = Array.from(release.changedTouches).find(touch => touch.identifier === hold.start.identifier);
     if (!touch) return;
+    const distance = touchDistance(hold.start, touch);
     window.clearTimeout(hold.timer);
     if (release.type === "touchend") {
-      if (touchDistance(hold.start, touch) > TOUCH_TAP_TOLERANCE) hold.canceled = true;
+      if (distance > TOUCH_TAP_TOLERANCE) hold.canceled = true;
       if (release.timeStamp - hold.startedAt >= TOUCH_HOLD_MS) flagTouchHold(hold);
       if (release.cancelable) {
         // The compatibility click can focus a partly visible cell and scroll the board.
@@ -496,6 +502,11 @@ document.addEventListener("touchstart", (event) => {
         }
       }
     }
+    diagnostics?.record("cell-touch-release", {
+      event: release.type, distance, duration: release.timeStamp - hold.startedAt,
+      canceled: hold.canceled, flagged: hold.flagged, cancelable: release.cancelable,
+      prevented: release.defaultPrevented,
+    });
     if (touchHold === hold) touchHold = null;
     releaseListeners.abort();
   }
@@ -562,7 +573,10 @@ function startBoardPan(touches, scrolling = false) {
   boardPan = { first, second, fingers, scale, left, viewportLeft, scrolling };
 }
 
-elements.boardScroll.addEventListener("touchstart", (event) => startBoardPan(event.touches), { passive: true });
+elements.boardScroll.addEventListener("touchstart", (event) => {
+  startBoardPan(event.touches);
+  diagnostics?.record("pan-start", { fingers: event.touches.length, tracking: Boolean(boardPan) });
+}, { passive: true });
 
 // Register before touchstart so the browser waits for the first move's decision.
 elements.boardScroll.addEventListener("touchmove", (move) => {
@@ -572,6 +586,10 @@ elements.boardScroll.addEventListener("touchmove", (move) => {
   if (move.touches.length !== fingers
     || (viewportLeft === null && !move.cancelable)
     || (viewportLeft !== null && (Math.abs(viewport.scale - scale) >= 0.01 || Math.abs(viewport.pageLeft - viewportLeft) >= 1))) {
+    diagnostics?.record("pan-abandoned", {
+      fingers: move.touches.length, expectedFingers: fingers, cancelable: move.cancelable,
+      scale, currentScale: viewport?.scale, viewportLeft, currentViewportLeft: viewport?.pageLeft,
+    });
     boardPan = null;
     return;
   }
@@ -589,6 +607,7 @@ elements.boardScroll.addEventListener("touchmove", (move) => {
     const horizontalDistance = Math.abs(x) * scale;
     const verticalDistance = Math.abs(y) * scale;
     if (verticalDistance > Math.max(6, horizontalDistance)) {
+      diagnostics?.move("vertical", move, x, y);
       // Start measuring sideways travel again after the browser handles vertical motion.
       if (viewportLeft !== null) {
         boardPan.first = a;
@@ -601,13 +620,18 @@ elements.boardScroll.addEventListener("touchmove", (move) => {
     if (fingers === 1 && Math.abs(x) <= TOUCH_TAP_TOLERANCE) {
       // Keep horizontal tap drift from becoming a native viewport gesture.
       if (viewportLeft !== null && horizontalDistance > verticalDistance && move.cancelable) move.preventDefault();
+      diagnostics?.move("below-swipe-threshold", move, x, y);
       return;
     }
     if (fingers === 2) {
       // The slower finger distinguishes a parallel swipe from a pinch with a moving center.
       const smallerMove = Math.min(Math.abs(ax), Math.abs(bx)) * scale;
-      if (smallerMove < 12 || ax * bx <= 0) return;
+      if (smallerMove < 12 || ax * bx <= 0) {
+        diagnostics?.move("waiting-for-parallel-swipe", move, x, y);
+        return;
+      }
       if (Math.hypot(ax - bx, ay - by) * scale > smallerMove) {
+        diagnostics?.move("pinch", move, x, y);
         boardPan = null;
         return;
       }
@@ -625,9 +649,11 @@ elements.boardScroll.addEventListener("touchmove", (move) => {
   // Discard travel beyond an edge so reversing direction moves the board immediately.
   if (nextLeft !== requestedLeft) boardPan.left = nextLeft + x;
   board.scrollLeft = nextLeft;
+  diagnostics?.move(nextLeft === requestedLeft ? "board-pan" : "board-edge", move, x, y);
 }, { passive: false });
 
 function endBoardPan(event) {
+  diagnostics?.record("pan-release", { event: event.type, fingers: event.touches.length, scrolling: Boolean(boardPan?.scrolling) });
   if (boardPan?.scrolling && event.type === "touchend") {
     event.preventDefault();
     if (boardPan.fingers === 2 && event.touches.length === 1) {

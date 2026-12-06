@@ -28,6 +28,7 @@
     <script defer src="js/game-state.js"></script>
     <script defer src="js/game-rules.js"></script>
     <script defer src="js/renderer.js"></script>
+    <script defer src="js/diagnostics.js"></script>
     <script defer src="js/app.js"></script>
     <script src="pwa-register.js" data-pwa-register defer></script>
   </head>
@@ -107,6 +108,10 @@
       </section>
       <footer class="playground-link"><a href="/mygame/">More games in Playground</a></footer>
     </main>
+
+    <div class="diagnostics-export" hidden>
+      <button id="save-diagnostics" class="button button-secondary" type="button" aria-label="Save diagnostic log from the last 10 seconds">Save log</button>
+    </div>
 
     <dialog id="result-dialog" class="result-dialog" aria-labelledby="result-title" aria-describedby="result-message result-details">
       <div class="result-content">
