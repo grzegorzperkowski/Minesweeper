@@ -37,7 +37,7 @@ const RESULT_STORAGE_KEY = "playground.result.minesweeper.v1";
 const VIEW_RESET_PARAM = "reset-view";
 const GAME_STORAGE_VERSION = 1;
 const TOUCH_HOLD_MS = 500;
-const TOUCH_HOLD_TOLERANCE = 10;
+const TOUCH_TAP_TOLERANCE = 10;
 const BOARD_PAN_ZOOM_THRESHOLD = 1.01;
 const systemThemeQuery = window.matchMedia("(prefers-color-scheme: dark)");
 const coarsePointerQuery = window.matchMedia("(pointer: coarse)");
@@ -441,6 +441,10 @@ function actOnCell(row, column, action) {
   }
 }
 
+function activateCell(cell) {
+  actOnCell(Number(cell.dataset.row), Number(cell.dataset.column), inputMode);
+}
+
 function setMode(mode) {
   inputMode = mode;
   renderMode(elements, inputMode);
@@ -460,6 +464,10 @@ function flagTouchHold(hold) {
   actOnCell(Number(hold.cell.dataset.row), Number(hold.cell.dataset.column), "flag");
 }
 
+function touchDistance(start, touch) {
+  return Math.hypot(touch.clientX - start.clientX, touch.clientY - start.clientY);
+}
+
 document.addEventListener("touchstart", (event) => {
   cancelTouchHold();
   if (event.touches.length !== 1) return;
@@ -471,27 +479,35 @@ document.addEventListener("touchstart", (event) => {
   touchHold = hold;
   hold.timer = window.setTimeout(() => flagTouchHold(hold), TOUCH_HOLD_MS);
 
-  // Touch events keep their original target even when a flag rerenders the board.
   const releaseListeners = new AbortController();
-  function finishHold(release) {
-    if (!Array.from(release.changedTouches).some(touch => touch.identifier === hold.start.identifier)) return;
+  function finishTouch(release) {
+    const touch = Array.from(release.changedTouches).find(touch => touch.identifier === hold.start.identifier);
+    if (!touch) return;
     window.clearTimeout(hold.timer);
     if (release.type === "touchend") {
+      if (touchDistance(hold.start, touch) > TOUCH_TAP_TOLERANCE) hold.canceled = true;
       if (release.timeStamp - hold.startedAt >= TOUCH_HOLD_MS) flagTouchHold(hold);
-      if (hold.flagged) release.preventDefault();
+      if (release.cancelable) {
+        // The compatibility click can focus a partly visible cell and scroll the board.
+        release.preventDefault();
+        if (!hold.canceled && !hold.flagged) {
+          cell.focus({ preventScroll: true });
+          activateCell(cell);
+        }
+      }
     }
     if (touchHold === hold) touchHold = null;
     releaseListeners.abort();
   }
-  cell.addEventListener("touchend", finishHold, { passive: false, signal: releaseListeners.signal });
-  cell.addEventListener("touchcancel", finishHold, { signal: releaseListeners.signal });
+  cell.addEventListener("touchend", finishTouch, { passive: false, signal: releaseListeners.signal });
+  cell.addEventListener("touchcancel", finishTouch, { signal: releaseListeners.signal });
 }, { passive: true });
 
 document.addEventListener("touchmove", (event) => {
   if (!touchHold || touchHold.canceled || touchHold.flagged) return;
   const { start } = touchHold;
   const touch = Array.from(event.changedTouches).find(item => item.identifier === start.identifier);
-  if (touch && Math.hypot(touch.screenX - start.screenX, touch.screenY - start.screenY) > TOUCH_HOLD_TOLERANCE) {
+  if (touch && touchDistance(start, touch) > TOUCH_TAP_TOLERANCE) {
     cancelTouchHold();
   }
 }, { passive: true });
@@ -572,7 +588,6 @@ elements.boardScroll.addEventListener("touchmove", (move) => {
   if (!boardPan.scrolling) {
     const horizontalDistance = Math.abs(x) * scale;
     const verticalDistance = Math.abs(y) * scale;
-    const horizontalProduct = ax * bx;
     if (verticalDistance > Math.max(6, horizontalDistance)) {
       // Start measuring sideways travel again after the browser handles vertical motion.
       if (viewportLeft !== null) {
@@ -583,16 +598,20 @@ elements.boardScroll.addEventListener("touchmove", (move) => {
       }
       return;
     }
-    if (viewportLeft === null && horizontalProduct !== 0
-      && Math.hypot(ax - bx, ay - by) * scale > Math.max(12, horizontalDistance)) {
-      boardPan = null;
+    if (fingers === 1 && Math.abs(x) <= TOUCH_TAP_TOLERANCE) {
+      // Keep horizontal tap drift from becoming a native viewport gesture.
+      if (viewportLeft !== null && horizontalDistance > verticalDistance && move.cancelable) move.preventDefault();
       return;
     }
-    // Both fingers must travel far enough to distinguish a pan from an anchored pinch.
-    const panDistance = fingers === 2 && viewportLeft !== null
-      ? Math.min(Math.abs(ax), Math.abs(bx)) * scale
-      : horizontalDistance;
-    if (panDistance < (fingers === 2 ? 12 : 4) || horizontalProduct <= 0) return;
+    if (fingers === 2) {
+      // The slower finger distinguishes a parallel swipe from a pinch with a moving center.
+      const smallerMove = Math.min(Math.abs(ax), Math.abs(bx)) * scale;
+      if (smallerMove < 12 || ax * bx <= 0) return;
+      if (Math.hypot(ax - bx, ay - by) * scale > smallerMove) {
+        boardPan = null;
+        return;
+      }
+    }
     cancelTouchHold();
     boardPan.scrolling = true;
   }
@@ -625,7 +644,7 @@ elements.boardScroll.addEventListener("touchcancel", endBoardPan, { passive: tru
 elements.board.addEventListener("click", (event) => {
   const cellButton = event.target.closest(".cell");
   if (!cellButton || !elements.board.contains(cellButton)) return;
-  actOnCell(Number(cellButton.dataset.row), Number(cellButton.dataset.column), inputMode === "flag" ? "flag" : "reveal");
+  activateCell(cellButton);
 });
 
 elements.board.addEventListener("contextmenu", (event) => {

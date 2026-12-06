@@ -318,7 +318,7 @@ select { min-height: 42px; padding: 8px 34px 8px 10px; border-color: var(--contr
 .mode-button { min-height: 38px; padding: 7px 12px; border-color: var(--mode-border); color: var(--ink); background: var(--surface-raised); }
 .mode-button[aria-pressed="true"] { border-color: var(--accent-dark); color: var(--on-accent); background: var(--accent); }
 
-.status-line { min-height: 24px; margin: 16px 0 10px; color: var(--muted); font-size: .9rem; font-weight: 650; }
+.status-line { min-height: 2lh; margin: 16px 0 10px; color: var(--muted); font-size: .9rem; font-weight: 650; }
 
 .board-scroll, .board, .cell {
   touch-action: manipulation;
