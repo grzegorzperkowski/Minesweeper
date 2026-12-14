@@ -1,5 +1,5 @@
 const CACHE_PREFIX = "minesweeper-shell-";
-const CACHE_NAME = `${CACHE_PREFIX}v29`;
+const CACHE_NAME = `${CACHE_PREFIX}v30`;
 const NETWORK_TIMEOUT_MS = 1800;
 const ROOT = new URL("./", self.registration.scope);
 const INDEX_URL = new URL("index.html", ROOT).href;
@@ -10,7 +10,6 @@ const APP_SHELL = [
   "js/game-state.js",
   "js/game-rules.js",
   "js/renderer.js",
-  "js/diagnostics.js",
   "js/app.js",
   "pwa-register.js",
   "manifest.webmanifest",
